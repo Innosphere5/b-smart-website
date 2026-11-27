@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { clearProductsCache } from '@/app/api/products/route';
+import { clearProductsCache } from '@/lib/productCache';
 
 /**
  * PUT /api/orders/:id/cancel - Cancel a pending order and restore stock

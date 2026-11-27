@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { clearProductsCache } from '@/app/api/products/route';
+import { clearProductsCache } from '@/lib/productCache';
 
 // Shared fallback orders in case Supabase table is not yet created
 const fallbackOrders = [
@@ -16,6 +16,7 @@ const fallbackOrders = [
       city: 'Bathinda',
       state: 'Punjab',
       postal: '151001'
+      
     },
     school: 'Delhi Public School',
     items: [

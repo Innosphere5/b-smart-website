@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 
-export function computeStockStatus(stockQuantity, inStock = true) {
+function computeStockStatus(stockQuantity, inStock = true) {
   const stock = Number(stockQuantity ?? 0);
   if (stock <= 0 || inStock === false) {
     return 'Out of Stock';
@@ -53,20 +53,14 @@ function mapFromDb(row) {
   };
 }
 
-let serverProductsCache = null;
-let lastServerFetchTime = 0;
-const SERVER_CACHE_TTL = 15000; // 15 seconds server-side cache
-
-export function clearProductsCache() {
-  serverProductsCache = null;
-  lastServerFetchTime = 0;
-}
+import { getProductsCache, setProductsCache, clearProductsCache } from '@/lib/productCache';
 
 export async function GET() {
   try {
     // Return cached products if fresh (< 15 seconds) to reduce latency and DB load
-    if (serverProductsCache && Date.now() - lastServerFetchTime < SERVER_CACHE_TTL) {
-      return NextResponse.json(serverProductsCache, {
+    const cached = getProductsCache();
+    if (cached) {
+      return NextResponse.json(cached, {
         headers: {
           'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60',
         },
@@ -117,8 +111,7 @@ export async function GET() {
       products,
     };
 
-    serverProductsCache = responsePayload;
-    lastServerFetchTime = Date.now();
+    setProductsCache(responsePayload);
 
     return NextResponse.json(responsePayload, {
       headers: {

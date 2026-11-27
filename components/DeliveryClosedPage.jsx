@@ -3,10 +3,10 @@
 import React from "react";
 import Image from "next/image";
 import { useShopStatus } from "@/lib/ShopStatusContext";
-import { Calendar } from "lucide-react";
+import { Calendar, RefreshCw } from "lucide-react";
 
 export default function DeliveryClosedPage() {
-  const { reopenDateFormatted } = useShopStatus();
+  const { reopenDateFormatted, refreshStatus } = useShopStatus();
 
   return (
     <main
@@ -28,7 +28,7 @@ export default function DeliveryClosedPage() {
             />
           </div>
           <p className="text-sm sm:text-base font-black tracking-wide text-[#881337] uppercase">
-            B'Smart Dresses Bathinda
+            B&apos;Smart Dresses Bathinda
           </p>
         </div>
 
@@ -51,6 +51,18 @@ export default function DeliveryClosedPage() {
               </span>
             </div>
           )}
+
+          {/* Quick Real-Time Refresh Action */}
+          <div className="mt-6">
+            <button
+              onClick={() => refreshStatus()}
+              type="button"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#881337] hover:bg-[#9F1239] text-[#FEF08A] font-bold text-xs sm:text-sm shadow-md transition-all active:scale-95 cursor-pointer"
+            >
+              <RefreshCw size={14} />
+              <span>Check Store Status</span>
+            </button>
+          </div>
         </div>
       </div>
     </main>

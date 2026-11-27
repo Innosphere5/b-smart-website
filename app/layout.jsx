@@ -1,5 +1,9 @@
 import { Plus_Jakarta_Sans } from "next/font/google";
+import { unstable_noStore as noStore } from "next/cache";
 import "./globals.css";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 import { CartProvider } from "@/lib/CartContext";
 import { NotificationProvider } from "@/lib/NotificationContext";
 import { AuthProvider } from "@/lib/AuthContext";
@@ -271,6 +275,7 @@ import DeliveryClosedGate from "@/components/DeliveryClosedGate";
 import { supabase } from "@/lib/supabase";
 
 async function getInitialShopStatus() {
+  noStore();
   try {
     const { data, error } = await supabase
       .from("notifications")
@@ -279,8 +284,16 @@ async function getInitialShopStatus() {
       .maybeSingle();
 
     if (!error && data?.message) {
-      const parsed = JSON.parse(data.message);
-      return parsed;
+      const parsed = typeof data.message === "string" ? JSON.parse(data.message) : data.message;
+      if (parsed && typeof parsed === "object") {
+        if (parsed.reopenDate && new Date(parsed.reopenDate).getTime() <= Date.now()) {
+          parsed.isClosed = false;
+          parsed.deliveryOrdersClosed = false;
+          parsed.allowOrders = true;
+          parsed.isExpired = true;
+        }
+        return parsed;
+      }
     }
   } catch (e) {
     // Graceful fallback; client will fetch if server cannot reach

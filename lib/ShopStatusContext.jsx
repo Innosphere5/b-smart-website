@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 
 const ShopStatusContext = createContext(null);
@@ -9,18 +9,54 @@ export function ShopStatusProvider({ children, initialStatus = null }) {
   const [shopStatus, setShopStatus] = useState(initialStatus);
   const [isLoading, setIsLoading] = useState(!initialStatus);
   const [isPopupOpen, setIsPopupOpen] = useState(false);
-  const [hasAcknowledged, setHasAcknowledged] = useState(false);
+  const [currentTime, setCurrentTime] = useState(() => Date.now());
+  const [dismissedKey, setDismissedKey] = useState(null);
+  const latestUpdatedAtRef = useRef(
+    initialStatus?.updatedAt ? new Date(initialStatus.updatedAt).getTime() : 0
+  );
 
-  // Fetch current shop status
-  const fetchStatus = useCallback(async (isFresh = false) => {
+  // Monotonic state updater: prevents older in-flight polls from overwriting newer realtime updates
+  const applyShopStatus = useCallback((incoming) => {
+    if (!incoming || typeof incoming !== 'object') return;
+    const incomingTs = incoming.updatedAt ? new Date(incoming.updatedAt).getTime() : 0;
+
+    if (incomingTs && latestUpdatedAtRef.current && incomingTs < latestUpdatedAtRef.current) {
+      return;
+    }
+    if (incomingTs) {
+      latestUpdatedAtRef.current = incomingTs;
+    }
+
+    setShopStatus(incoming);
+    setCurrentTime(Date.now());
+  }, []);
+
+  const ackKey = `bsmart_closure_ack_${shopStatus?.updatedAt || shopStatus?.reopenDate || 'default'}`;
+
+  const isSessionAcknowledged = useMemo(() => {
+    if (typeof window !== 'undefined') {
+      return sessionStorage.getItem(ackKey) === 'true';
+    }
+    return false;
+  }, [ackKey]);
+
+  const hasAcknowledged = isSessionAcknowledged || dismissedKey === ackKey;
+
+  // Fetch fresh shop status from route handler (bypassing any cache)
+  const fetchStatus = useCallback(async () => {
     try {
-      const res = await fetch(`/api/shop-status${isFresh ? '?fresh=1' : ''}`, {
+      const timestamp = Date.now();
+      const res = await fetch(`/api/shop-status?fresh=1&t=${timestamp}`, {
         cache: 'no-store',
+        headers: {
+          'Pragma': 'no-cache',
+          'Cache-Control': 'no-cache',
+        },
       });
       if (res.ok) {
         const data = await res.json();
         if (data?.success && data?.shopStatus) {
-          setShopStatus(data.shopStatus);
+          applyShopStatus(data.shopStatus);
           return data.shopStatus;
         }
       }
@@ -30,45 +66,76 @@ export function ShopStatusProvider({ children, initialStatus = null }) {
       setIsLoading(false);
     }
     return null;
+  }, [applyShopStatus]);
+
+  // Update currentTime clock periodically
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTime(Date.now());
+    }, 10000);
+    return () => clearInterval(timer);
   }, []);
 
-  // Check session storage on client
+  // Initial client mount fetch & Real-time subscriptions (Supabase CDC + SSE + focus/polling)
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const ackKey = `bsmart_closure_ack_${shopStatus?.updatedAt || shopStatus?.reopenDate || 'default'}`;
-      const ack = sessionStorage.getItem(ackKey);
-      if (ack === 'true') {
-        setHasAcknowledged(true);
+    let isMounted = true;
+
+    // 1. Always fetch latest live status on mount
+    const initFetch = async () => {
+      try {
+        const timestamp = Date.now();
+        const res = await fetch(`/api/shop-status?fresh=1&t=${timestamp}`, {
+          cache: 'no-store',
+          headers: {
+            'Pragma': 'no-cache',
+            'Cache-Control': 'no-cache',
+          },
+        });
+        if (res.ok && isMounted) {
+          const data = await res.json();
+          if (data?.success && data?.shopStatus) {
+            applyShopStatus(data.shopStatus);
+          }
+        }
+      } catch (err) {
+        console.warn('Error on initial shop status fetch:', err);
+      } finally {
+        if (isMounted) setIsLoading(false);
       }
-    }
-  }, [shopStatus?.updatedAt, shopStatus?.reopenDate]);
+    };
+    initFetch();
 
-  // Initial load & Supabase Realtime CDC subscription
-  useEffect(() => {
-    // If no initialStatus was passed, fetch immediately
-    if (!initialStatus) {
-      fetchStatus();
-    }
+    const handleRealtimePayload = (parsed) => {
+      if (!parsed || typeof parsed !== 'object' || !isMounted) return;
+      applyShopStatus(parsed);
 
-    // 1. Supabase Realtime Postgres Changes
-    let channel;
+      const reopenMs = parsed.reopenDate ? new Date(parsed.reopenDate).getTime() : NaN;
+      const expired = !isNaN(reopenMs) && reopenMs <= Date.now();
+      if (parsed.isClosed && !expired && parsed.showPopup !== false) {
+        setIsPopupOpen(true);
+      } else if (!parsed.isClosed || expired) {
+        setIsPopupOpen(false);
+      }
+    };
+
+    // 2. Supabase Realtime CDC (Postgres Changes)
+    let cdcChannel;
     try {
-      channel = supabase
+      cdcChannel = supabase
         .channel('public:sys_shop_status')
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'notifications', filter: 'id=eq.sys_shop_status' },
           (payload) => {
-            if (payload?.new?.message) {
+            if (payload?.new?.message && isMounted) {
               try {
-                const parsed = JSON.parse(payload.new.message);
-                setShopStatus(parsed);
-
-                // If admin turned on closure live, show popup to visitor
-                if (parsed.isClosed && parsed.showPopup !== false) {
-                  setIsPopupOpen(true);
-                }
-              } catch (e) {}
+                const parsed = typeof payload.new.message === 'string'
+                  ? JSON.parse(payload.new.message)
+                  : payload.new.message;
+                handleRealtimePayload(parsed);
+              } catch (e) {
+                console.warn('Error parsing realtime status update:', e);
+              }
             }
           }
         )
@@ -77,20 +144,72 @@ export function ShopStatusProvider({ children, initialStatus = null }) {
       console.warn('Realtime subscription notice for shop status:', e);
     }
 
-    // 2. Fallback polling every 8 seconds for live sync
+    // 3. Express SSE stream listener for shop_status_updated
+    let eventSource;
+    try {
+      if (typeof window !== 'undefined' && window.EventSource) {
+        eventSource = new EventSource('/api/realtime/stream');
+        eventSource.addEventListener('shop_status_updated', (e) => {
+          try {
+            const parsed = JSON.parse(e.data);
+            handleRealtimePayload(parsed);
+          } catch (err) {}
+        });
+      }
+    } catch (e) {}
+
+    // 4. Re-fetch immediately when user returns to tab or window gains focus
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        fetchStatus();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.addEventListener('focus', handleVisibilityOrFocus);
+    }
+
+    // 5. Fast polling fallback every 4 seconds for live sync
     const pollInterval = setInterval(() => {
       fetchStatus();
-    }, 8000);
+    }, 4000);
 
     return () => {
-      if (channel) supabase.removeChannel(channel);
+      isMounted = false;
+      if (cdcChannel) supabase.removeChannel(cdcChannel);
+      if (eventSource) eventSource.close();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+        window.removeEventListener('focus', handleVisibilityOrFocus);
+      }
       clearInterval(pollInterval);
     };
-  }, [fetchStatus, initialStatus]);
+  }, [fetchStatus, applyShopStatus]);
+
+  // Auto-expiration timer: if reopening date arrives while user is on the site, auto-refresh to OPEN
+  useEffect(() => {
+    if (shopStatus?.reopenDate && shopStatus?.isClosed) {
+      const reopenTime = new Date(shopStatus.reopenDate).getTime();
+      const now = Date.now();
+      const diff = reopenTime - now;
+
+      if (diff > 0 && diff < 86400000) {
+        const timer = setTimeout(() => {
+          fetchStatus();
+          setCurrentTime(Date.now());
+        }, diff + 500);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [shopStatus?.reopenDate, shopStatus?.isClosed, fetchStatus]);
 
   // Auto-open popup on arrival if shop is closed and visitor has not acknowledged in this session
   useEffect(() => {
-    if (shopStatus && shopStatus.isClosed && shopStatus.showPopup !== false && !hasAcknowledged) {
+    const rawReopen = shopStatus?.reopenDate;
+    const isExpired = rawReopen ? new Date(rawReopen).getTime() <= Date.now() : false;
+    const isActuallyClosed = Boolean(shopStatus?.isClosed) && !isExpired;
+
+    if (isActuallyClosed && shopStatus?.showPopup !== false && !hasAcknowledged) {
       const timer = setTimeout(() => {
         setIsPopupOpen(true);
       }, 700);
@@ -108,26 +227,32 @@ export function ShopStatusProvider({ children, initialStatus = null }) {
 
   const acknowledgePopup = useCallback(() => {
     setIsPopupOpen(false);
-    setHasAcknowledged(true);
+    setDismissedKey(ackKey);
     if (typeof window !== 'undefined') {
-      const ackKey = `bsmart_closure_ack_${shopStatus?.updatedAt || shopStatus?.reopenDate || 'default'}`;
       sessionStorage.setItem(ackKey, 'true');
     }
-  }, [shopStatus?.updatedAt, shopStatus?.reopenDate]);
+  }, [ackKey]);
 
-  const isClosed = Boolean(shopStatus?.isClosed);
+  // Expiration-aware status resolution (using pure currentTime state)
+  const rawReopenDate = shopStatus?.reopenDate;
+  const isExpired = Boolean(
+    rawReopenDate && new Date(rawReopenDate).getTime() <= currentTime
+  );
+
+  // If reopening date has passed, the store is naturally open!
+  const isClosed = Boolean(shopStatus?.isClosed) && !isExpired;
   const allowOrders = shopStatus?.allowOrders !== false;
-  const deliveryOrdersClosed = Boolean(shopStatus?.deliveryOrdersClosed);
+  const deliveryOrdersClosed = Boolean(shopStatus?.deliveryOrdersClosed) && !isExpired;
 
-  // Delivery orders are considered closed if deliveryOrdersClosed is explicitly true,
-  // or if store is closed (isClosed === true), or if allowOrders is false.
+  // The website is locked to DeliveryClosedPage ONLY if delivery orders are closed AND ordering is disallowed:
   const isDeliveryClosed = Boolean(
-    deliveryOrdersClosed || isClosed || !allowOrders
+    (isClosed && !allowOrders) ||
+    (deliveryOrdersClosed && !allowOrders)
   );
 
   const closureDays = Number(shopStatus?.closureDays) || 2;
   const reopenDate = shopStatus?.reopenDate;
-  const reopenDateFormatted = shopStatus?.reopenDateFormatted || 'Saturday, 10 Oct 2026';
+  const reopenDateFormatted = shopStatus?.reopenDateFormatted || '';
   const bannerTitle = shopStatus?.bannerTitle || `Shop Temporarily Closed for ${closureDays} Days`;
   const bannerMessage =
     shopStatus?.bannerMessage ||
@@ -153,7 +278,7 @@ export function ShopStatusProvider({ children, initialStatus = null }) {
         openPopup,
         closePopup,
         acknowledgePopup,
-        refreshStatus: () => fetchStatus(true),
+        refreshStatus: () => fetchStatus(),
       }}
     >
       {children}
