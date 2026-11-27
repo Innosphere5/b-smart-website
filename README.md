@@ -1,6 +1,18 @@
-# B'Smart Dresses — Customer Storefront (`b-smart-website`)
+<div align="center">
+  <img src="./public/logo.jpg" alt="B'Smart Dresses Logo" width="110" />
+  <h1>B'Smart Dresses — Customer Storefront (<code>b-smart-website</code>)</h1>
+  <p>
+    <strong>Production Next.js App Router e-commerce storefront with dynamic school &amp; class filtering, Firebase session auth, live order tracking, and real-time delivery closure synchronization.</strong>
+  </p>
 
-A production-grade Next.js App Router e-commerce storefront for **B'Smart Dresses**, enabling parents and students to browse school-specific uniforms, pick class and garment sizes with live stock visibility, place orders with free local doorstep delivery, track order fulfillment in real time, and stay synced with instant store delivery closure controls managed from the admin mobile app.
+  <p>
+    <img src="https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js 16" />
+    <img src="https://img.shields.io/badge/React-19-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React 19" />
+    <img src="https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white" alt="Tailwind CSS v4" />
+    <img src="https://img.shields.io/badge/Supabase-PostgreSQL_%26_CDC-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase" />
+    <img src="https://img.shields.io/badge/Firebase-Auth-FFCA28?style=for-the-badge&logo=firebase&logoColor=black" alt="Firebase Auth" />
+  </p>
+</div>
 
 ---
 
@@ -16,6 +28,7 @@ A production-grade Next.js App Router e-commerce storefront for **B'Smart Dresse
 - [Environment Variables](#environment-variables)
 - [Getting Started](#getting-started)
 - [Scripts](#scripts)
+- [Security & Privacy Notes](#security--privacy-notes)
 
 ---
 
@@ -54,15 +67,29 @@ All three applications share **Supabase PostgreSQL** as the central source of tr
 
 ## Tech Stack
 
-| Layer | Technologies |
-| --- | --- |
-| **Framework** | Next.js 16 (App Router, SSR & API Route Handlers), React 19 |
-| **Styling & UI** | Tailwind CSS v4, Lucide React icons, Plus Jakarta Sans (`next/font/google`) |
-| **Database & Realtime** | Supabase (PostgreSQL + Realtime Postgres CDC) |
-| **Authentication** | Firebase Authentication (Email/Password & Google OAuth) + Next.js Edge Middleware |
-| **Realtime Streaming & PDF** | Express.js Backend (Server-Sent Events via `/api/realtime/stream`, PDF invoice proxy) |
-| **Media & Hosting** | Cloudinary (product imagery), Vercel (web deployment) |
-| **Tooling** | ESLint (`eslint-config-next`), TypeScript/JSConfig |
+<p align="left">
+  <img src="https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js" />
+  <img src="https://img.shields.io/badge/React-19-20232A?style=flat-square&logo=react&logoColor=61DAFB" alt="React" />
+  <img src="https://img.shields.io/badge/JavaScript-ES2024-F7DF1E?style=flat-square&logo=javascript&logoColor=black" alt="JavaScript" />
+  <img src="https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind CSS" />
+  <img src="https://img.shields.io/badge/Supabase-3ECF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase" />
+  <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL" />
+  <img src="https://img.shields.io/badge/Firebase_Auth-FFCA28?style=flat-square&logo=firebase&logoColor=black" alt="Firebase" />
+  <img src="https://img.shields.io/badge/Express.js-000000?style=flat-square&logo=express&logoColor=white" alt="Express.js" />
+  <img src="https://img.shields.io/badge/Cloudinary-3448C5?style=flat-square&logo=cloudinary&logoColor=white" alt="Cloudinary" />
+  <img src="https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white" alt="Vercel" />
+  <img src="https://img.shields.io/badge/ESLint-4B32C3?style=flat-square&logo=eslint&logoColor=white" alt="ESLint" />
+</p>
+
+| Layer | Icon & Technology | Purpose |
+| --- | --- | --- |
+| **Frontend Framework** | ![Next.js](https://img.shields.io/badge/-Next.js_16-000000?style=flat-square&logo=nextdotjs&logoColor=white) ![React](https://img.shields.io/badge/-React_19-20232A?style=flat-square&logo=react&logoColor=61DAFB) | App Router, Dynamic SSR (`force-dynamic`), API Route Handlers, Client UI |
+| **Styling & Icons** | ![Tailwind CSS](https://img.shields.io/badge/-Tailwind_CSS_v4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white) | Brand design system, responsive mobile drawer, Lucide React icons, `next/font/google` |
+| **Database & Realtime** | ![Supabase](https://img.shields.io/badge/-Supabase-3ECF8E?style=flat-square&logo=supabase&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/-PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white) | Primary catalog, order, notification, and `sys_shop_status` persistence + Realtime CDC |
+| **Authentication** | ![Firebase](https://img.shields.io/badge/-Firebase_Auth-FFCA28?style=flat-square&logo=firebase&logoColor=black) | Email/Password & Google OAuth paired with Next.js Edge Middleware session cookies |
+| **Streaming & PDFs** | ![Express](https://img.shields.io/badge/-Express.js-000000?style=flat-square&logo=express&logoColor=white) ![Node.js](https://img.shields.io/badge/-Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white) | Proxied Server-Sent Events (`/api/realtime/stream`) & PDF invoice generation |
+| **Media & Hosting** | ![Cloudinary](https://img.shields.io/badge/-Cloudinary-3448C5?style=flat-square&logo=cloudinary&logoColor=white) ![Vercel](https://img.shields.io/badge/-Vercel-000000?style=flat-square&logo=vercel&logoColor=white) | Product image CDN delivery and production web hosting |
+| **Code Quality** | ![ESLint](https://img.shields.io/badge/-ESLint-4B32C3?style=flat-square&logo=eslint&logoColor=white) | Linting via `eslint-config-next` |
 
 ---
 
@@ -176,6 +203,7 @@ b-smart-website/
 │   └── api.js                          # Client API & localStorage SWR helpers
 ├── data/products.js                    # Fallback catalog seed data
 ├── middleware.js                       # Edge route protection for /account, /orders, and auth routes
+├── public/logo.jpg                     # Storefront brand logo
 └── next.config.mjs                     # Image remotePatterns, CORS headers & SSE proxy rewrites
 ```
 
