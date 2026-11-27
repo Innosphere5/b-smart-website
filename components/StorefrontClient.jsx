@@ -9,6 +9,7 @@ import ProductSkeletonGrid from "@/components/ProductSkeleton";
 import ScrollProgressBar from "@/components/ScrollProgressBar";
 import ScrollReveal from "@/components/ScrollReveal";
 import BackToTop from "@/components/BackToTop";
+import FaqSection from "@/components/FaqSection";
 import {
   GraduationCap,
   ShieldCheck,
@@ -660,6 +661,9 @@ export default function StorefrontClient() {
           </ScrollReveal>
         </div>
       </section>
+
+      {/* Frequently Asked Questions Section */}
+      <FaqSection />
 
       <Footer />
 

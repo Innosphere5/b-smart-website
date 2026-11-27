@@ -1,36 +1,274 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
+# B'Smart Dresses — Customer Storefront (`b-smart-website`)
+
+A production-grade Next.js App Router e-commerce storefront for **B'Smart Dresses**, enabling parents and students to browse school-specific uniforms, pick class and garment sizes with live stock visibility, place orders with free local doorstep delivery, track order fulfillment in real time, and stay synced with instant store delivery closure controls managed from the admin mobile app.
+
+---
+
+## Table of Contents
+
+- [About the Project](#about-the-project)
+- [Key Features](#key-features)
+- [Tech Stack](#tech-stack)
+- [System Design & Architecture](#system-design--architecture)
+- [Real-Time Store Closure & Sync Flow](#real-time-store-closure--sync-flow)
+- [Project Structure](#project-structure)
+- [API Endpoints](#api-endpoints)
+- [Environment Variables](#environment-variables)
+- [Getting Started](#getting-started)
+- [Scripts](#scripts)
+
+---
+
+## About the Project
+
+`b-smart-website` serves as the customer-facing web application within the **B'Smart Dresses** omnichannel ecosystem:
+
+1. **Customer Web Storefront (`b-smart-website`)** — Next.js application providing school/class/category catalog browsing, cart & checkout, authentication, live order tracking, PDF invoices, and real-time store status enforcement.
+2. **Express API & SSE Backend (`admin-app-backend`)** — Handles server-side PDF invoice generation, Cloudinary image uploads, and Server-Sent Events (SSE) broadcasting for live order and shop-status updates.
+3. **Mobile Admin Application (`bsmart-admin-app`)** — Expo / React Native app used by store administrators to manage inventory, accept/decline orders, maintain school/class/category masters, and toggle store delivery closures in real time.
+
+All three applications share **Supabase PostgreSQL** as the central source of truth with real-time Change Data Capture (CDC).
+
+---
+
+## Key Features
+
+- **Dynamic School & Class Catalog**
+  - Filter uniforms by **School**, **Class**, and **Category** backed by dynamic master registries.
+  - Size-level pricing and real-time stock status (`In Stock`, `Low Stock`, `Out of Stock`).
+- **Authentication & Route Protection**
+  - Email/Password and Google OAuth authentication via **Firebase Authentication**.
+  - HTTP-only/Edge session cookie (`bsmart_session`) synchronized through `/api/auth/session` and enforced by `middleware.js` on protected routes (`/account`, `/orders`).
+- **Cart, Checkout & Order Tracking**
+  - Persistent cart state (`CartContext`) with minimum order validation and delivery notice support.
+  - Real-time order lifecycle tracking (`pending` → `accepted` → `completed` / `declined`) with live toast notifications (`NotificationContext`) and downloadable PDF order forms.
+- **Real-Time Delivery Closure Control**
+  - Dynamic SSR (`force-dynamic`) reads live store status from Supabase on initial page load to eliminate stale static-HTML flashes.
+  - Dual-channel real-time updates (Supabase `postgres_changes` CDC + Express SSE `shop_status_updated` + focus/visibility revalidation + polling fallback) with monotonic `updatedAt` timestamp guards.
+  - Supports both **Full Store Lock** (`DeliveryClosedPage`) and **Queue-Orders Mode** (`ShopClosureBanner`, `ShopClosurePopup`, and checkout delay confirmation modal) with automatic expiration once `reopenDate` arrives.
+- **Interactive FAQ & SEO Architecture**
+  - Category-filterable FAQ accordion (`FaqSection`) aligned with `FAQPage` JSON-LD structured data.
+  - Dedicated SEO landing pages, `LocalBusiness` & `BreadcrumbList` JSON-LD schemas, dynamic `sitemap.js`, and `robots.js`.
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+| --- | --- |
+| **Framework** | Next.js 16 (App Router, SSR & API Route Handlers), React 19 |
+| **Styling & UI** | Tailwind CSS v4, Lucide React icons, Plus Jakarta Sans (`next/font/google`) |
+| **Database & Realtime** | Supabase (PostgreSQL + Realtime Postgres CDC) |
+| **Authentication** | Firebase Authentication (Email/Password & Google OAuth) + Next.js Edge Middleware |
+| **Realtime Streaming & PDF** | Express.js Backend (Server-Sent Events via `/api/realtime/stream`, PDF invoice proxy) |
+| **Media & Hosting** | Cloudinary (product imagery), Vercel (web deployment) |
+| **Tooling** | ESLint (`eslint-config-next`), TypeScript/JSConfig |
+
+---
+
+## System Design & Architecture
+
+```mermaid
+flowchart TB
+    subgraph Clients["Client Applications"]
+        Web["Customer Browser<br/>(Next.js React 19 Client)"]
+        Admin["Store Admin Mobile App<br/>(Expo / React Native)"]
+    end
+
+    subgraph NextLayer["Next.js Web Server (b-smart-website)"]
+        MW["Edge Middleware<br/>(Session Guard)"]
+        SSR["Dynamic SSR Layout<br/>(force-dynamic, no-store)"]
+        API["Next.js API Routes<br/>(/api/products, /api/orders, /api/shop-status, ...)"]
+        Proxy["Next.js Rewrite Proxy<br/>(/api/realtime/stream)"]
+    end
+
+    subgraph Services["Backend & Managed Services"]
+        SB[("Supabase PostgreSQL<br/>+ Realtime CDC")]
+        Express["Express Backend<br/>(SSE Broadcaster & PDF Engine)"]
+        FB["Firebase Auth<br/>(Identity Provider)"]
+        CLD["Cloudinary<br/>(Image CDN)"]
+    end
+
+    Web --> MW --> SSR --> Web
+    Web --> API --> SB
+    Web <-->|"WebSocket CDC"| SB
+    Web <-->|"SSE Stream"| Proxy --> Express
+    Web <-->|"OAuth / Email Auth"| FB
+
+    Admin <-->|"REST + Upsert"| SB
+    Admin -->|"Mirror & SSE Trigger"| Express
+    Admin -->|"Optional Cache Sync"| API
+    Express <--> SB
+    API --> CLD
+```
+
+### Architectural Principles
+
+1. **Single Source of Truth**: Supabase PostgreSQL holds `products`, `orders`, `notifications`, and system configuration rows (`sys_shop_status`, `sys_master_registry`).
+2. **Dynamic Request-Time SSR**: `app/layout.jsx` opts into `force-dynamic` with `cache: 'no-store'` server Supabase fetches so every incoming request renders the authoritative store status immediately without stale CDN HTML.
+3. **Resilient Real-Time Fan-Out**: Clients receive updates via Supabase Realtime `postgres_changes`, Express SSE (`EventSource`), tab visibility/focus listeners, and short-interval polling—protected by monotonic `updatedAt` timestamp comparisons so out-of-order responses never revert newer state.
+4. **Optimistic Concurrency on Writers**: Both Next.js and Express `POST /api/shop-status` handlers verify incoming `updatedAt` against the persisted DB timestamp before upserting, preventing cold-start or delayed mirror requests from clobbering newer updates.
+
+---
+
+## Real-Time Store Closure & Sync Flow
+
+```mermaid
+sequenceDiagram
+    participant Admin as Admin Mobile App
+    participant DB as Supabase PostgreSQL
+    participant Express as Express SSE Backend
+    participant Web as Customer Website (ShopStatusContext)
+
+    Admin->>DB: Upsert sys_shop_status (onConflict: id, updatedAt)
+    par Background Mirror
+        Admin->>Express: POST /api/shop-status (with updatedAt)
+        Express->>Express: Timestamp check & SSE broadcast (shop_status_updated)
+    and Realtime CDC Push
+        DB-->>Web: postgres_changes event (notifications: sys_shop_status)
+    end
+    Express-->>Web: SSE event (shop_status_updated)
+    Web->>Web: Monotonic updatedAt guard + expiration check
+    Web->>Web: Render DeliveryClosedPage OR Storefront + Banner/Popup
+```
+
+---
+
+## Project Structure
+
+```text
+b-smart-website/
+├── app/
+│   ├── layout.jsx                      # Root dynamic layout, JSON-LD schemas, Context providers
+│   ├── page.jsx                        # Storefront entry page
+│   ├── globals.css                     # Tailwind v4 theme tokens & component utilities
+│   ├── robots.js & sitemap.js          # Search engine crawling & dynamic sitemap
+│   ├── account/ orders/ cart/ checkout/ # Authenticated & shopping flow pages
+│   ├── login/ register/ forgot-password/# Firebase Auth pages
+│   ├── product/[id]/ order-confirmation/# Product detail & live order tracking pages
+│   ├── best-*/ school-uniforms-bathinda/# SEO landing routes
+│   └── api/
+│       ├── auth/session/               # Session cookie sync endpoint
+│       ├── products/                   # Product catalog & stock endpoints
+│       ├── orders/                     # Order CRUD, status, cancel, complete, PDF proxy
+│       ├── schools/ classes/ categories/# Dynamic master endpoints
+│       ├── notifications/              # Notification feed & read state endpoints
+│       ├── shop-status/                # Live store closure status GET/POST endpoint
+│       └── upload/                     # Media upload endpoint
+├── components/
+│   ├── StorefrontClient.jsx            # Main storefront view (Hero, Schools, Catalog, How It Works, FAQ)
+│   ├── FaqSection.jsx                  # Filterable FAQ accordion & helpline CTA
+│   ├── DeliveryClosedGate.jsx          # Storefront gate based on live closure & allowOrders state
+│   ├── DeliveryClosedPage.jsx          # Full-page closure notice with reopen date & refresh
+│   ├── ShopClosureBanner.jsx           # Sticky top announcement bar when orders are queued
+│   ├── ShopClosurePopup.jsx            # Visitor closure modal notice
+│   ├── Header.jsx & Footer.jsx         # Responsive navigation, mobile drawer & footer
+│   ├── ProductCard.jsx & ProductSkeleton.jsx
+│   └── NotificationCenter.jsx & NotificationToast.jsx
+├── lib/
+│   ├── AuthContext.jsx                 # Firebase auth state + session cookie sync
+│   ├── CartContext.jsx                 # Cart & order tracking state
+│   ├── NotificationContext.jsx         # Live customer notifications (CDC + SSE + polling)
+│   ├── ShopStatusContext.jsx           # Live store closure state, CDC/SSE sync & expiration timer
+│   ├── productCache.js                 # Shared server-side product cache helper
+│   ├── supabase.js                     # Supabase client (no-store on server)
+│   ├── firebase.js                     # Firebase client SDK initialization
+│   └── api.js                          # Client API & localStorage SWR helpers
+├── data/products.js                    # Fallback catalog seed data
+├── middleware.js                       # Edge route protection for /account, /orders, and auth routes
+└── next.config.mjs                     # Image remotePatterns, CORS headers & SSE proxy rewrites
+```
+
+---
+
+## API Endpoints
+
+| Route | Methods | Purpose |
+| --- | --- | --- |
+| `/api/shop-status` | `GET`, `POST` | Fetch or update live store closure settings with `no-store` headers and timestamp guards |
+| `/api/products` | `GET`, `POST` | Fetch catalog with size-level pricing/stock or create products |
+| `/api/products/[id]` | `GET`, `PUT`, `DELETE` | Single product lookup, update, or deletion |
+| `/api/orders` | `GET`, `POST` | List customer orders or place a new order (deducts size stock & triggers notifications) |
+| `/api/orders/[id]` | `GET`, `PUT`, `DELETE` | Inspect, update, or remove a specific order |
+| `/api/orders/[id]/status` | `POST`, `PUT` | Update order acceptance/decline status |
+| `/api/orders/[id]/complete` | `POST` | Customer order completion confirmation |
+| `/api/orders/[id]/cancel` | `POST` | Cancel order and restore inventory stock |
+| `/api/orders/[id]/pdf` | `GET` | Stream/download order PDF invoice |
+| `/api/schools`, `/api/classes`, `/api/categories` | `GET` | Retrieve dynamic school, class, and category lists |
+| `/api/notifications`, `/api/notifications/read-all`, `/api/notifications/[id]/read` | `GET`, `POST` | Retrieve and acknowledge customer notifications |
+| `/api/auth/session` | `POST`, `DELETE` | Set or clear the `bsmart_session` cookie used by Edge Middleware |
+| `/api/realtime/stream` | `GET` | Proxied SSE stream to the Express backend for real-time events |
+
+---
+
+## Environment Variables
+
+Create a `.env.local` file in `b-smart-website/` using the following variable names (never commit real keys, tokens, or secrets to version control):
+
+```env
+# Supabase Configuration
+NEXT_PUBLIC_SUPABASE_URL=https://<your-supabase-project>.supabase.co
+NEXT_PUBLIC_SUPABASE_KEY=<your-supabase-publishable-or-anon-key>
+
+# Firebase Client Configuration
+NEXT_PUBLIC_FIREBASE_API_KEY=<your-firebase-api-key>
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=<your-project>.firebaseapp.com
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=<your-firebase-project-id>
+NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=<your-project>.firebasestorage.app
+NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=<your-sender-id>
+NEXT_PUBLIC_FIREBASE_APP_ID=<your-firebase-app-id>
+NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID=<your-measurement-id>
+
+# Backend & Deployment URLs
+NEXT_PUBLIC_API_URL=http://localhost:3000
+EXPRESS_BACKEND_URL=http://localhost:5000
+PRODUCTION_API_URL=https://<your-production-domain>
+PRODUCTION_EXPRESS_BACKEND_URL=https://<your-express-backend-domain>
+```
+
+---
 
 ## Getting Started
 
-First, run the development server:
+### Prerequisites
+
+- **Node.js** `>= 20.x`
+- **npm** `>= 10.x`
+- A configured **Supabase** project (with `products`, `orders`, and `notifications` tables and Realtime enabled) and **Firebase** project (Email/Password & Google providers enabled).
+
+### Installation & Local Development
 
 ```bash
+# 1. Navigate to the website directory
+cd b-smart-website
+
+# 2. Install dependencies
+npm install
+
+# 3. Configure local environment variables
+cp .env.example .env.local   # or create .env.local with the keys above
+
+# 4. Start the development server
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-You can start editing the page by modifying `app/page.js`. The page auto-updates as you edit the file.
+---
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Scripts
 
-## Learn More
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Starts the Next.js development server on port `3000` |
+| `npm run build` | Builds the optimized production application |
+| `npx next build --webpack` | Runs production build using Webpack bundler |
+| `npm run start` | Starts the built production server |
+| `npm run lint` | Runs ESLint across the codebase |
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Security & Privacy Notes
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Never commit `.env`, `.env.local`, service-role keys, Firebase admin private keys, or personal access tokens into Git.
+- Public client keys should be scoped with strict Supabase Row Level Security (RLS) policies and Firebase authorized domains.

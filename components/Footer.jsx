@@ -134,6 +134,13 @@ export default function Footer() {
             >
               School Uniforms Bathinda
             </Link>
+            <span className="text-[#FACC15]/40 hidden sm:inline">&bull;</span>
+            <Link
+              href="/#faq"
+              className="hover:text-[#FACC15] transition-colors underline decoration-[#FACC15]/40 hover:decoration-[#FACC15]"
+            >
+              FAQs
+            </Link>
           </div>
         </div>
 

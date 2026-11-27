@@ -18,6 +18,7 @@ const NAV_LINKS = [
   { label: "Categories", href: "/#featured" },
   { label: "My Orders", href: "/orders" },
   { label: "Cart", href: "/cart" },
+  { label: "FAQs", href: "/#faq" },
 ];
 
 const BOTTOM_NAV = [
